@@ -94,8 +94,13 @@ def _righe(fh, blk=16 << 20):
         yield resto
 
 
+def _griglia(n, colonne):
+    c = max(1, min(n, colonne or 4))
+    return c, math.ceil(n / c)
+
+
 def salva_tavole(path, pagine, dpi=300, ps_dpi=None, gap_mm=40.0, livello_immagini="Immagini",
-                 incorpora_font=True, tac=300):
+                 incorpora_font=True, tac=300, colonne=None):
     pagine = [_pagina(p) for p in pagine]
     if not pagine:
         raise SystemExit("Nessuna pagina")
@@ -136,14 +141,16 @@ def salva_tavole(path, pagine, dpi=300, ps_dpi=None, gap_mm=40.0, livello_immagi
 
     # ---------------------------------------------------- 2. documento unico con le pagine affiancate
     n = len(pagine)
-    step = W + gap_mm
+    cols, rows = _griglia(n, colonne)
+    stx, sty = W + gap_mm, H + gap_mm
+    pos = [((k % cols) * stx, (k // cols) * sty) for k in range(n)]     # spostamento in mm (x, y verso il basso)
     master = Document(W, H, bleed_mm=b, safe_mm=d0.safe, title=os.path.basename(path), template=d0.template)
     master.fonts, master.fonts_dir, master._metrics = d0.fonts, d0.fonts_dir, d0._metrics
     for ln in livelli:
         master.layer(ln, printable=d0.layer_props.get(ln, {}).get("print", True))
     testo = {}
     for k, p in enumerate(pagine):
-        dx = k * step
+        dx, dy = pos[k]
         for f in p["doc"].used_fonts:
             if f not in master.used_fonts:
                 master.used_fonts.append(f)
@@ -151,24 +158,27 @@ def salva_tavole(path, pagine, dpi=300, ps_dpi=None, gap_mm=40.0, livello_immagi
             for it in items:
                 it = copy.deepcopy(it)
                 it["dx"] = it.get("dx", 0) + dx
+                it["dy"] = it.get("dy", 0) + dy
                 if it["kind"] == "path":
-                    it["cmds"] = [(c[0],) + tuple(v + dx if i % 2 == 0 else v for i, v in enumerate(c[1:]))
+                    it["cmds"] = [(c[0],) + tuple(v + (dx if i % 2 == 0 else dy) for i, v in enumerate(c[1:]))
                                   for c in it["cmds"]]
                 else:
                     it["x"] += dx
+                    it["y"] += dy
                     testo.setdefault(it["font"], set()).update("".join(it["paras"]))
                 master.layers[ln].append(it)
 
     Wp, Hp, bp = W * MM, H * MM, b * MM
-    art_w = (n - 1) * step * MM + Wp
-    tot = art_w + 2 * bp
-    if tot > CANVAS - 200:
-        raise SystemExit(f"Le {n} tavole affiancate misurano {tot / MM:.0f} mm: oltre la tela di Illustrator "
-                         f"({CANVAS / MM:.0f} mm). Ridurre gap_mm o dividere in piu' file.")
-    geo = master._geometry
-    ro_x = geo()[5][0] if n == 1 else float(int((CANVAS - tot) / 2))
-    if n > 1:
-        master._geometry = lambda: geo()[:5] + ((ro_x, geo()[5][1]),)
+    art_w = (cols - 1) * stx * MM + Wp
+    art_h = (rows - 1) * sty * MM + Hp
+    tot, Hb = art_w + 2 * bp, art_h + 2 * bp
+    # Origine dei righelli INVARIATA (tavola 1 al centro della tela, come un documento singolo): spostarla per
+    # centrare una fila lunga non funziona, Illustrator mise le ultime tavole fuori dalla tela (calendario 2027).
+    # Le altre tavole vanno a destra e in basso: devono stare nella meta' di tela disponibile.
+    ro_x, ro_y0 = master._geometry()[5]
+    if ro_x + tot > CANVAS - 100 or ro_y0 + Hb > CANVAS - 100:
+        raise SystemExit(f"Griglia di {cols}x{rows} tavole ({tot / MM:.0f}x{Hb / MM:.0f} mm) troppo grande per la tela "
+                         "di Illustrator: cambiare colonne, ridurre gap_mm o dividere in piu' file.")
     base = os.path.join(tmp, "base.eps")
     master.save(base, strict=False)
 
@@ -181,7 +191,7 @@ def salva_tavole(path, pagine, dpi=300, ps_dpi=None, gap_mm=40.0, livello_immagi
     del dd, priv
 
     # ---------------------------------------------------- 3. dati nativi: tavole, poi immagini in fondo al livello
-    bb = (-bp, -bp, art_w + bp, Hp + bp)
+    bb = (-bp, Hp - art_h - bp, art_w + bp, Hp + bp)
     nat = re.sub(rb"%%BoundingBox:[^\r]*", f"%%BoundingBox: {math.floor(bb[0])} {math.floor(bb[1])} "
                  f"{math.ceil(bb[2])} {math.ceil(bb[3])}".encode(), nat, count=1)
     nat = re.sub(rb"%%HiResBoundingBox:[^\r]*", f"%%HiResBoundingBox: {bb[0]:.4f} {bb[1]:.4f} {bb[2]:.4f} "
@@ -194,14 +204,14 @@ def salva_tavole(path, pagine, dpi=300, ps_dpi=None, gap_mm=40.0, livello_immagi
     ro_y = re.search(r"%_[-\d.]+ ([-\d.]+) /RealPoint\r%_ \(RulerOrigin\)", voce).group(1)
     voci = []
     for k, p in enumerate(pagine):
-        dxp = k * step * MM
+        dxp, dyp = pos[k][0] * MM, pos[k][1] * MM
         nome = p["nome"].replace("\\", "").replace("(", "[").replace(")", "]")
         v = re.sub(r"%_\([^)]*\) /UnicodeString \(Name\)", lambda m: f"%_({nome}) /UnicodeString (Name)", voce)
-        v = re.sub(r"%_[-\d.]+ [-\d.]+ /RealPoint\r%_ \(RulerOrigin\)", f"%_{ro_x + dxp:g} {ro_y} /RealPoint\r%_ (RulerOrigin)", v)
+        v = re.sub(r"%_[-\d.]+ [-\d.]+ /RealPoint\r%_ \(RulerOrigin\)", f"%_{ro_x + dxp:g} {float(ro_y) + dyp:g} /RealPoint\r%_ (RulerOrigin)", v)
         v = re.sub(r"%_[-\d.]+ [-\d.]+ /RealPointRelToROrigin\r%_ \(PositionPoint2\)",
-                   f"%_{dxp + Wp:.4f} 0 /RealPointRelToROrigin\r%_ (PositionPoint2)", v)
+                   f"%_{dxp + Wp:.4f} {-dyp:.4f} /RealPointRelToROrigin\r%_ (PositionPoint2)", v)
         v = re.sub(r"%_[-\d.]+ [-\d.]+ /RealPointRelToROrigin\r%_ \(PositionPoint1\)",
-                   f"%_{dxp:.4f} {Hp:.4f} /RealPointRelToROrigin\r%_ (PositionPoint1)", v)
+                   f"%_{dxp:.4f} {Hp - dyp:.4f} /RealPointRelToROrigin\r%_ (PositionPoint1)", v)
         v = re.sub(r"%_\([^)]*\) /String \(ArtboardUUID\)", f"%_({uuid.uuid4()}) /String (ArtboardUUID)", v)
         v = re.sub(r"%_\d /Bool \(IsArtboardSelected\)", f"%_{1 if k == 0 else 0} /Bool (IsArtboardSelected)", v)
         v = re.sub(r"%_\d /Bool \(IsArtboardDefaultName\)", "%_0 /Bool (IsArtboardDefaultName)", v)
@@ -216,7 +226,7 @@ def salva_tavole(path, pagine, dpi=300, ps_dpi=None, gap_mm=40.0, livello_immagi
             c = in_cmyk(img.resize(px, Image.LANCZOS) if img.size != px else img, tac)
             rp = os.path.join(tmp, f"r{len(raster)}.raw")
             open(rp, "wb").write(c.tobytes())
-            raster.append((rp, px, (x + k * step) * MM, (H - y) * MM, w * MM, h * MM))
+            raster.append((rp, px, (x + pos[k][0]) * MM, (H - y - pos[k][1]) * MM, w * MM, h * MM))
             del c
     if raster:
         li = nat.find(f"\r({livello_immagini}) Ln\r".encode("latin-1"))
@@ -239,7 +249,6 @@ def salva_tavole(path, pagine, dpi=300, ps_dpi=None, gap_mm=40.0, livello_immagi
 
     # ---------------------------------------------------- 4. parte PostScript
     ps = ps.decode("latin-1")
-    Hb = Hp + 2 * bp
     ps = re.sub(r"%%BoundingBox:[^\r]*", f"%%BoundingBox: 0 0 {math.ceil(tot)} {math.ceil(Hb)}", ps, count=1)
     ps = re.sub(r"%%HiResBoundingBox:[^\r]*", f"%%HiResBoundingBox: 0 0 {tot:.4f} {Hb:.4f}", ps, count=1)
     ps = re.sub(r"%%CropBox:[^\r]*", f"%%CropBox: 0 0 {tot:.4f} {Hb:.4f}", ps, count=1)
@@ -263,6 +272,8 @@ def salva_tavole(path, pagine, dpi=300, ps_dpi=None, gap_mm=40.0, livello_immagi
         ps = re.sub(r"%%DocumentNeededFonts:[^\r]*\r(?:%%\+[^\r]*\r)*", lambda m: righe, ps, count=1)
         if dati:
             ps = ps.replace("%%BeginSetup\r", "%%BeginSetup\r" + "\r".join(dati) + "\r", 1)
+    tr = re.search(r"\r%%Page: 1 1\rsave\r[-\d.]+ [-\d.]+ translate\r", ps)
+    ps = ps[:tr.start()] + f"\r%%Page: 1 1\rsave\r{bp:.4f} {bp + art_h - Hp:.4f} translate\r" + ps[tr.end():]
     tr = re.search(r"\r%%Page: 1 1\rsave\r[-\d.]+ [-\d.]+ translate\r", ps)
     ps_a, ps_b = ps[:tr.end()].encode("latin-1"), ps[tr.end():].encode("latin-1")
     del ps
@@ -318,7 +329,7 @@ def open_template_raster():
     return d._load_template()[1].count(b"%AI5_BeginRaster")
 
 
-def anteprime(path, pagine, cartella, dpi=60, guides=True, gap_mm=40.0):
+def anteprime(path, pagine, cartella, dpi=60, guides=True, gap_mm=40.0, colonne=None):
     """Renderizza la parte PostScript con Ghostscript e ritaglia una PNG per tavola (con abbondanza).
     guides=True: rosso = taglio, azzurro = area di sicurezza."""
     os.makedirs(cartella, exist_ok=True)
@@ -332,8 +343,9 @@ def anteprime(path, pagine, cartella, dpi=60, guides=True, gap_mm=40.0):
     s = dpi / 25.4
     out = []
     for k, p in enumerate(pagine):
-        x0 = k * (W + gap_mm) * s
-        t = im.crop((round(x0), 0, round(x0 + (W + 2 * b) * s), im.size[1]))
+        cols, _ = _griglia(len(pagine), colonne)
+        x0, y0 = (k % cols) * (W + gap_mm) * s, (k // cols) * (H + gap_mm) * s
+        t = im.crop((round(x0), round(y0), round(x0 + (W + 2 * b) * s), round(y0 + (H + 2 * b) * s)))
         if guides:
             g = ImageDraw.Draw(t)
             g.rectangle([b * s, b * s, (W + b) * s, (H + b) * s], outline=(230, 0, 0), width=max(1, dpi // 50))

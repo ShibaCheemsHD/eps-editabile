@@ -60,7 +60,7 @@ def _nativo_a_pezzi(path, chunk=8 << 20):
     Attenzione: '%' e' anche un carattere ASCII85 valido (si toglie solo il prefisso di riga) e i gruppi 'z'
     rompono l'allineamento a 5 (si espandono prima di tagliare)."""
     dz = zstandard.ZstdDecompressor().decompressobj()
-    buf, dentro, fine = b"", False, False
+    parti, n_parti, resto, dentro, fine = [], 0, b"", False, False
     with open(path, "rb") as fh:
         for riga in _righe(fh):
             if not dentro:
@@ -68,15 +68,17 @@ def _nativo_a_pezzi(path, chunk=8 << 20):
                 continue
             if riga.startswith(b"%AI9_PrivateDataEnd"):
                 break
-            r = riga[1:] if riga.startswith(b"%") else riga
-            r = r.strip()
+            r = (riga[1:] if riga.startswith(b"%") else riga).strip()
             if b"~>" in r:
                 r, fine = r[:r.find(b"~>")], True
-            buf += r.replace(b"z", b"!!!!!")
-            if len(buf) >= chunk or fine:
+            r = r.replace(b"z", b"!!!!!")
+            parti.append(r)
+            n_parti += len(r)
+            if n_parti >= chunk or fine:
+                buf = resto + b"".join(parti)
                 n = len(buf) if fine else len(buf) // 5 * 5
                 yield dz.decompress(base64.a85decode(buf[:n], adobe=False))
-                buf = buf[n:]
+                resto, parti, n_parti = buf[n:], [], 0
             if fine:
                 break
 

@@ -4,5 +4,6 @@ File di supporto della skill **eps-editabile** di Claude, che genera progetti di
 
 - `modello/modello_illustrator.eps`: il modello Illustrator da cui vengono clonate le strutture native (solo dati privati, anonimizzati).
 - `scripts/`: generatore (`epsbuilder.py`, `tedoc.py`), download dei font Google (`fetch_fonts.py`), pacchetto di consegna (`package.py`).
+- `scripts/tavole.py`: un solo EPS con più tavole (artboard) e immagini raster incorporate; usa `immagini.py` (CMYK FOGRA39, blocco raster nativo, immagine PostScript Flate) e `type42.py` (font incorporati nella parte di stampa). Provato sul calendario 2027 (12 tavole 330×480 mm con foto), aperto correttamente in Illustrator.
 
 La skill scarica questi file all'inizio di ogni lavoro. Non serve fare nulla qui a mano.

@@ -324,7 +324,8 @@ class Document:
         open_clip = False
         for idx, it in enumerate(seq):
             if it.get('clip') and (not open_clip):
-                body.append(f'gsave newpath {X(bx0):.3f} {Y(by0):.3f} moveto {X(bx1):.3f} {Y(by0):.3f} lineto {X(bx1):.3f} {Y(by1):.3f} lineto {X(bx0):.3f} {Y(by1):.3f} lineto closepath clip newpath')
+                dx = it.get('dx', 0)
+                body.append(f'gsave newpath {X(bx0 + dx):.3f} {Y(by0):.3f} moveto {X(bx1 + dx):.3f} {Y(by0):.3f} lineto {X(bx1 + dx):.3f} {Y(by1):.3f} lineto {X(bx0 + dx):.3f} {Y(by1):.3f} lineto closepath clip newpath')
                 open_clip = True
             if it['kind'] == 'path':
                 p = ['newpath']
@@ -353,7 +354,7 @@ class Document:
                     body.append(f'{X(x0):.3f} {yy:.3f} moveto {show}')
                 body.append('grestore')
             nxt = seq[idx + 1] if idx + 1 < len(seq) else None
-            if open_clip and (not (nxt is not None and nxt.get('clip') and (nxt['_layer'] == it['_layer']))):
+            if open_clip and (not (nxt is not None and nxt.get('clip') and (nxt['_layer'] == it['_layer']) and nxt.get('dx', 0) == it.get('dx', 0))):
                 body.append('grestore')
                 open_clip = False
         hdr = ['%!PS-Adobe-3.1 EPSF-3.0', f'%%Title: ({self.title})', '%%Creator: (Adobe Illustrator\\(R\\) 27.0)', f'%%CreationDate: {datetime.date.today():%d/%m/%y}', f'%%BoundingBox: 0 0 {math.ceil(Wb)} {math.ceil(Hb)}', f'%%HiResBoundingBox: 0 0 {Wb:.4f} {Hb:.4f}', f'%%CropBox: 0 0 {Wb:.4f} {Hb:.4f}', '%%LanguageLevel: 2', '%%DocumentData: Clean7Bit', '%ADOBeginClientInjection: DocumentHeader "AI11EPS"', '%%AI8_CreatorVersion: 27.0.0', '%AI9_PrintingDataBegin', '%ADOEndClientInjection: DocumentHeader "AI11EPS"', '%%Pages: 1']
@@ -458,14 +459,15 @@ class Document:
                     out += ['/AI11Text :', '0 /FreeUndo ,', '0 /FrameIndex ,', f'{ti} /StoryIndex ,', '2 /TextAntialiasing ,', ';', '']
                     texts.append(it)
                 nxt = items[idx + 1] if idx + 1 < len(items) else None
-                if open_clip and (not (nxt is not None and nxt.get('clip'))):
-                    out += self._clip_path_native()
+                if open_clip and (not (nxt is not None and nxt.get('clip') and nxt.get('dx', 0) == it.get('dx', 0))):
+                    out += self._clip_path_native(it.get('dx', 0))
                     open_clip = False
             per_layer[lname] = out
         return (per_layer, texts)
 
-    def _clip_path_native(self):
+    def _clip_path_native(self, dx=0):
         bx0, by0, bx1, by1 = self._bleedbox()
+        bx0, bx1 = (bx0 + dx, bx1 + dx)
         pts = [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1), (bx0, by0)]
         out = ['4 As', '0 1 0 0 0 Xy']
         for i, (x, y) in enumerate(pts):

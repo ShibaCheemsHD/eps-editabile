@@ -58,6 +58,14 @@ def _a85_lines(data, prefix=b'%'):
     enc = base64.a85encode(data, adobe=False) + b'~>'
     return [prefix + enc[i:i + 100] for i in range(0, len(enc), 100)]
 
+def _read_native(path):
+    import zstandard
+    d = open(path, 'rb').read()
+    i = d.find(b'%AI24_DataStream')
+    j = d.find(b'%AI9_PrivateDataEnd', i)
+    lines = [l for l in d[i + len(b'%AI24_DataStream'):j].replace(b'\n', b'\r').split(b'\r') if l.strip()]
+    return zstandard.ZstdDecompressor().decompressobj().decompress(_a85_decode_block(lines))
+
 def _a85_decode_block(lines):
     s = b''.join((l[1:].strip() if l.startswith(b'%') else l.strip() for l in lines))
     return base64.a85decode(s[:s.find(b'~>')], adobe=False)
@@ -702,7 +710,44 @@ class Document:
         with open(path, 'wb') as fh:
             fh.write(self._print_part())
             fh.write(priv)
-        return errs + self.warnings
+        nerrs = self.verify_native(path)
+        if nerrs and strict:
+            os.remove(path)
+            raise SystemExit("EPS NON salvato: nei dati nativi (quelli che apre Illustrator) qualcosa non corrisponde alla tavola:\n  - " + '\n  - '.join(nerrs))
+        return errs + nerrs + self.warnings
+
+    def verify_native(self, path, tol=0.5):
+        nat = _read_native(path).decode('latin-1')
+        Wp, Hp, bp = (self.W * MM, self.H * MM, self.bleed * MM)
+        errs = []
+        m = re.search('%AI3_Cropmarks: ([-\\d.e]+) ([-\\d.e]+) ([-\\d.e]+) ([-\\d.e]+)', nat)
+        if not m:
+            errs.append('tavola (%AI3_Cropmarks) non trovata')
+        elif any((abs(float(a) - b) > tol for a, b in zip(m.groups(), (0, 0, Wp, Hp)))):
+            errs.append(f'tavola spostata ({m.group(0)}): Illustrator la mette comunque a 0 0 {Wp:.2f} {Hp:.2f}; spostare gli oggetti, mai la tavola')
+        body = nat[nat.find('%AI5_BeginLayer'):nat.rfind('%AI5_EndLayer')]
+        num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e-?\\d+)?'
+        subs, cur = ([], None)
+        for line in re.split('[\\r\\n]', body):
+            t = line.split()
+            if not t or line.startswith('%') or t[-1] not in ('m', 'l', 'L', 'c', 'C', 'v', 'V', 'y', 'Y'):
+                continue
+            if len(t) not in (3, 5, 7) or not all((re.fullmatch(num, x) for x in t[:-1])):
+                continue
+            v = [float(x) for x in t[:-1]]
+            if t[-1] == 'm' or cur is None:
+                cur = []
+                subs.append(cur)
+            cur.extend(zip(v[0::2], v[1::2]))
+        fuori = []
+        for pts in subs:
+            x0, x1 = (min((p[0] for p in pts)), max((p[0] for p in pts)))
+            y0, y1 = (min((p[1] for p in pts)), max((p[1] for p in pts)))
+            if x1 < -bp - tol or x0 > Wp + bp + tol or y1 < -bp - tol or (y0 > Hp + bp + tol):
+                fuori.append(f'x {x0 / MM:.1f}–{x1 / MM:.1f} mm, y {(Hp - y1) / MM:.1f}–{(Hp - y0) / MM:.1f} mm dall\'alto')
+        if fuori:
+            errs.append(f'{len(fuori)} tracciati fuori dalla tavola+abbondanza (es. {fuori[0]})')
+        return errs
 
     def _fontmap(self, tmp):
         fm = []

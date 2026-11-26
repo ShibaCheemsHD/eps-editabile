@@ -4,11 +4,12 @@ Usato per il calendario 2027 (12 tavole 330x480 mm, una foto + sfondo per tavola
 dall'Illustrator dell'utente. Ogni pagina si costruisce come un normale `epsbuilder.Document` (stesse misure e
 stessi livelli per tutte); `salva_tavole` le affianca in un unico documento.
 
-    from tavole import salva_tavole, verifica, anteprime
+    from tavole import salva_tavole, verifica, anteprime, pacchetto
     pagine = [{"doc": d1, "nome": "01 Gennaio", "immagini": [(img, -5, -5, 340, 490)]}, {"doc": d2, ...}]
     report = salva_tavole("out/Progetto.eps", pagine, dpi=300)
     print(verifica("out/Progetto.eps"))
     anteprime("out/Progetto.eps", pagine, "out/anteprime", dpi=60)
+    pacchetto("out/Progetto.zip", pagine, "out/Progetto.eps", report, previews=[...])
 
 - `immagini`: tuple (immagine PIL, x, y, larghezza, altezza) in mm dall'angolo alto-sinistra del rifilato della
   sua pagina (x, y negativi = abbondanza). Un'immagine che arriva al taglio deve coprire tutti i 5 mm.
@@ -344,3 +345,23 @@ def anteprime(path, pagine, cartella, dpi=60, guides=True, gap_mm=40.0):
         out.append(f)
     os.remove(striscia)
     return out
+
+
+class _Insieme:
+    """Le pagine viste come un solo documento, per package()."""
+
+    def __init__(self, pagine, report):
+        d0 = pagine[0]["doc"]
+        self.fonts, self.fonts_dir, self._report = d0.fonts, d0.fonts_dir, report
+        self.used_fonts = []
+        for p in pagine:
+            self.used_fonts += [f for f in p["doc"].used_fonts if f not in self.used_fonts]
+
+    def report(self):
+        return list(self._report)
+
+
+def pacchetto(zip_path, pagine, eps_path, report, previews=(), extra_notes=()):
+    """Zip di consegna (EPS, anteprime, font liberi, LEGGIMI con `report` di salva_tavole)."""
+    from package import package
+    return package(zip_path, _Insieme([_pagina(p) for p in pagine], report), eps_path, previews, extra_notes)

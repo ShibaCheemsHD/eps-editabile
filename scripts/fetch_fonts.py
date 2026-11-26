@@ -105,10 +105,35 @@ def get_font(family, weight, italic, out_dir, cache):
             else:
                 loc[ax.axisTag] = ax.defaultValue
         font = instancer.instantiateVariableFont(font, loc)
+        pulisci_statico(font)
     ps = set_names(font, family, weight, italic)
     out = os.path.join(out_dir, ps + '.ttf')
     font.save(out)
     return (ps, {'file': os.path.basename(out), 'family': family, 'weight': weight, 'italic': italic, 'license': lic})
+
+def pulisci_statico(font):
+    """Statico ricavato da un font variabile, reso sicuro per i programmi Adobe: glifi composti scomposti in
+    contorni semplici e niente flag OVERLAP_SIMPLE/OVERLAP_COMPOUND (li mette l'instancer di fontTools).
+    Con il Lora statico cosi' generato i due punti (composto da due 'period') uscivano come quadratino
+    nel PDF esportato da Illustrator (calendario 2027). L'ordine dei glifi non cambia."""
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    if 'glyf' not in font:
+        return font
+    glyf, gs = font['glyf'], font.getGlyphSet()
+    for name in font.getGlyphOrder():
+        g = glyf[name]
+        if g.isComposite():
+            rec = DecomposingRecordingPen(gs)
+            gs[name].draw(rec)
+            pen = TTGlyphPen(None)
+            rec.replay(pen)
+            glyf[name] = pen.glyph()
+    for name in font.getGlyphOrder():
+        g = glyf[name]
+        if g.numberOfContours > 0 and hasattr(g, 'flags') and len(g.flags):
+            g.flags[0] &= ~0x40
+    return font
 
 def main():
     out_dir = sys.argv[1]

@@ -135,11 +135,12 @@ class Document:
         ys = [v for c in cmds for v in c[2::2]]
         return (min(xs), min(ys), max(xs), max(ys))
 
-    def _shape(self, cmds, fill, stroke, stroke_w, bleed, tint, label, layer):
+    def _shape(self, cmds, fill, stroke, stroke_w, bleed, tint, label, layer, area=None):
         clip = False
         op_fill = op_stroke = False
         bx = self._bounds(cmds)
-        area = (bx[2] - bx[0]) * (bx[3] - bx[1])
+        if area is None:                             # senza area vera si usa il riquadro (forme semplici)
+            area = (bx[2] - bx[0]) * (bx[3] - bx[1])
         if _is_black(fill):
             if area > 2000:
                 fill = (60, 40, 40, 100)
@@ -179,8 +180,10 @@ class Document:
         cmds = [('M', cx + rx, cy), ('C', cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry), ('C', cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy), ('C', cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry), ('C', cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy), ('Z',)]
         self._shape(cmds, fill, stroke, stroke_w, bleed, tint, label, layer)
 
-    def path(self, cmds, fill=None, stroke=None, stroke_w=1, bleed=False, tint=100, label='tracciato', layer='Grafica'):
-        self._shape(list(cmds), fill, stroke, stroke_w, bleed, tint, label, layer)
+    def path(self, cmds, fill=None, stroke=None, stroke_w=1, bleed=False, tint=100, label='tracciato', layer='Grafica', area=None):
+        """`area`: superficie vera in mm2 (per i tracciati vettorializzati: una lettera grande ha un riquadro
+        ampio ma poca superficie, e deve restare K100 come il resto della scritta)."""
+        self._shape(list(cmds), fill, stroke, stroke_w, bleed, tint, label, layer, area)
 
     def polygon(self, points, **kw):
         cmds = [('M',) + tuple(points[0])] + [('L',) + tuple(p) for p in points[1:]] + [('Z',)]

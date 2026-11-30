@@ -424,12 +424,18 @@ class Document:
                     open_clip = True
                 if it['kind'] == 'path':
                     fill, stroke = (it['fill'], it['stroke'])
+                    if out and out[-1] == '':
+                        # dopo un oggetto di testo Illustrator riscrive tutto lo stato grafico (come nel modello):
+                        # senza, il tracciato che segue un testo puo' aprirsi senza riempimento
+                        out += ['0 1 0 0 0 Xy', '0 J 0 j 1 w 10 M []0 d', '0 XR', '0 0 Xd', '6 () XW']
                     if fill is not None:
-                        out += ['4 As', '1 O' if it.get('op_fill') else '0 O', self._paint_ops(fill, it['tint'], False)]
+                        # mai '1 O': la sovrastampa nei dati nativi non esiste nel modello (sintassi inventata);
+                        # resta solo nella copia PostScript di stampa
+                        out += ['4 As', '0 O', self._paint_ops(fill, it['tint'], False), '0 XR']
                         if stroke is not None:
-                            out += ['1 R' if it.get('op_stroke') else '0 R', self._paint_ops(stroke, it['tint'], True), f"{_f(it['stroke_w'])} w"]
+                            out += ['0 R', self._paint_ops(stroke, it['tint'], True), f"{_f(it['stroke_w'])} w"]
                     else:
-                        out += ['2 As', '0 D', '1 R' if it.get('op_stroke') else '0 R', self._paint_ops(stroke, it['tint'], True), f"{_f(it['stroke_w'])} w"]
+                        out += ['2 As', '0 D', '0 R', self._paint_ops(stroke, it['tint'], True), f"{_f(it['stroke_w'])} w"]
                     if fill is not None and stroke is not None:
                         pc, po = ('b', 'B')
                     elif fill is not None:

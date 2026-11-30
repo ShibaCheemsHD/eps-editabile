@@ -28,17 +28,19 @@ SOGLIE = dict(
     a_min=0.006,       # mm²: forme/buchi più piccoli (≈ puntino da 0,09 mm, il minimo che la stampa digitale tiene) spariscono
     sigma_bordo=0.012, # mm: lisciatura minima del contorno esterno (resta fedele all'originale)
     sigma_toni=0.10,   # mm: lisciatura dei confini fra toni dentro la macchia (sono sfumature)
-    de_fondi=5.0,      # ΔE00 sotto cui due toni si fondono sempre (sotto la tolleranza di stampa)
+    de_fondi=8.0,      # ΔE00 sotto cui due toni si fondono sempre (≈ tolleranza fra due tirature della stessa stampa)
     de_piccoli=10.0,   # ΔE00 sotto cui si fonde un tono che copre poco
     l_scuri=35.0,      # toni più scuri di L 35: l'aumento del punto in stampa li avvicina...
-    de_scuri=10.0,     # ...quindi si fondono fino a ΔE00 10
+    de_scuri=14.0,     # ...quindi si fondono fino a ΔE00 14
     quota_piccoli=0.04,  # "poco" = meno del 4% dell'elemento
     croma_neutro=10.0, # sotto questo croma un colore è inchiostro/grigio (famiglia separata)
     k_iniziale=8,      # toni di partenza per famiglia (poi si fondono)
+    tol_mm=0.03,       # semplificazione finale: scarto massimo dal contorno tracciato (mm) — invisibile in stampa
+    angolo=70.0,       # deviazione (gradi) oltre cui un punto è uno spigolo vero e non si arrotonda
     opt_mm=0.015,      # tolleranza di semplificazione delle curve di potrace (mm)
     copertura=0.5,     # dove l'inchiostro copre almeno questa frazione è "pieno" (0,5 = contorno a metà sfumatura)
     de_morbido=15.0,   # ΔE00: sotto è una sfumatura (confine da ammorbidire), sopra è un segno netto (si conserva)
-    ricco=0.3,         # mm²·ΔE: una macchia si vede solo se ΔE00 verso ciò che la circonda × area >= ricco
+    ricco=0.6,         # mm²·ΔE: una macchia si vede solo se ΔE00 verso ciò che la circonda × area >= ricco
     de_carta=10.0,     # ΔE00 dal bianco sotto cui un pixel è carta
     a_velatura=3.0,    # mm²: velature chiare più grandi di così restano colore (sotto: striature = carta)
     filtro_mm=0.08,    # filtro che conserva i bordi: toglie la grana più fine, tiene striature e contorni
@@ -301,16 +303,27 @@ def vettorializza(rgb, fg, larghezza_mm, workdir, nome, soglie=None, famiglie=Tr
     C = [L[lbl == t].mean(0) if (lbl == t).any() else C[t] for t in range(n)]
     # ordine di sovrapposizione: per famiglia (colori sotto, inchiostro sopra), dal chiaro allo scuro
     RANK = {2: 0, 1: 1, 0: 2}                      # cotto sotto, verdi, inchiostro sopra
-    order = sorted(range(n), key=lambda t: (RANK[F[t]], -C[t][0]))
     sotto_px = max(1, round(0.04 / mm_px))          # le famiglie sotto passano 0,04 mm sotto quelle sopra: niente fessure
+    # per ogni famiglia: il tono più esteso fa da FONDO e copre tutta la sagoma della famiglia (un solo
+    # contorno esterno); gli altri toni sono solo le loro macchie, appoggiate sopra. Ogni confine fra
+    # toni è tracciato una volta sola (prima veniva tracciato da entrambi i lati).
+    area_t = {t: int((lbl == t).sum()) for t in range(n)}
+    order = []
+    for f in sorted(set(F), key=lambda f: RANK[f]):
+        ts = [t for t in range(n) if F[t] == f and area_t[t] > 0]
+        if not ts: continue
+        base = max(ts, key=lambda t: area_t[t])
+        order += [base] + sorted([t for t in ts if t != base], key=lambda t: -C[t][0])
+    basi = {order[0]} | {order[i] for i in range(1, len(order)) if F[order[i]] != F[order[i - 1]]}
     layers = []
     for pos, t in enumerate(order):
-        # ogni tono è la SUA zona, allargata di 0,04 mm solo sotto i toni disegnati dopo (sopra):
-        # niente fessure fra toni e nessun contorno ripetuto in ogni livello (com'era con la pila piena).
-        m = lbl == t
-        dopo = order[pos + 1:]
-        if dopo:
-            m = m | (ndi.binary_dilation(m, iterations=sotto_px) & np.isin(lbl, dopo))
+        if t in basi:
+            m = np.isin(lbl, [u for u in range(n) if F[u] == F[t]])
+            alte = [u for u in order if RANK[F[u]] > RANK[F[t]]]
+            if alte:
+                m = m | (ndi.binary_dilation(m, iterations=sotto_px) & np.isin(lbl, alte))
+        else:
+            m = lbl == t
         m = _clean_mask(m, a_px)
         if not m.any(): continue
         svg = f"{workdir}/{nome}_{pos:02d}.svg"
@@ -318,6 +331,10 @@ def vettorializza(rgb, fg, larghezza_mm, workdir, nome, soglie=None, famiglie=Tr
         rgbc = (np.clip(lab2rgb(np.array(C[t])[None, None])[0, 0], 0, 1) * 255).round().astype(int).tolist()
         layers.append({"rgb": rgbc, "lab": [float(v) for v in C[t]], "family": {0: "ink", 1: "green", 2: "terra"}[F[t]],
                        "groups": _parse_svg(svg, 0, 0, mm_px)})
+    if S["tol_mm"] > 0:
+        import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from semplifica import semplifica
+        for l in layers:
+            l["groups"] = [[semplifica(sp, tol=S["tol_mm"], angolo=S["angolo"]) for sp in g] for g in l["groups"]]
     for l in layers: l["subs"] = [sp for g in l["groups"] for sp in g]
     rep = report(layers)
     rep.update(fedelta(layers, rgb, fg, mm_px))
